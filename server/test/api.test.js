@@ -28,7 +28,7 @@ const DEMANDE = {
 };
 const RTPA = { id: 'u-1', nom: 'TEST', prenom: 'Dominique', email: 'rtpa@example.org' };
 
-let serveur, base, envoyes, echanges, db;
+let serveur, base, envoyes, echanges, db, panne;
 
 beforeEach(async () => {
   const config = lireConfig({
@@ -43,6 +43,7 @@ beforeEach(async () => {
   });
   envoyes = [];
   echanges = [];
+  panne = null;
   db = ouvrirBase(':memory:');
   const fetchFactice = async (url, options) => {
     echanges.push({ url, options });
@@ -53,7 +54,11 @@ beforeEach(async () => {
   };
   const { app } = creerApp({
     db, config, genererPdf, fetch: fetchFactice,
-    messagerie: { envoyer: async (m) => { envoyes.push(m); } },
+    messagerie: {
+      configuree: true,
+      description: { serveur: 'smtp.example.org:587', chiffrement: 'STARTTLS', utilisateur: 'envoi', expediteur: 'AC <no-reply@example.org>' },
+      envoyer: async (m) => { if (panne) throw panne; envoyes.push(m); },
+    },
   });
   await new Promise((ok) => { serveur = app.listen(0, ok); });
   base = `http://127.0.0.1:${serveur.address().port}`;
@@ -636,4 +641,113 @@ test('interface Stock Secours : seules les autorisations signées, véhicules du
   // Chaque appel est journalisé.
   const { n } = db.prepare("SELECT COUNT(*) AS n FROM journal WHERE action = 'integration.stock_secours' AND acteur = 'stock-secours'").get();
   assert.equal(n, 4);
+});
+
+test('e-mails : un échec ne bloque pas le dépôt, il est gardé, visible et retenté', async () => {
+  panne = Object.assign(new Error('Connection timeout'), { code: 'ETIMEDOUT' });
+  const r = await poster('/api/demandes', DEMANDE);
+  assert.equal(r.status, 201);
+  const { reference } = await r.json();
+  assert.equal(envoyes.length, 0);
+
+  const { cookie } = await seConnecter();
+  const avecSession = { Cookie: cookie };
+  let fiche = await (await fetch(`${base}/api/gestion/demandes/${reference}`, { headers: avecSession })).json();
+  assert.equal(fiche.emails.envois.length, 2);
+  for (const e of fiche.emails.envois) {
+    assert.equal(e.statut, 'a_envoyer');
+    assert.equal(e.tentatives, 1);
+    assert.match(e.erreur, /ETIMEDOUT : Connection timeout/);
+    assert.ok(Date.parse(e.prochainEssai) > Date.now());
+  }
+  assert.deepEqual(fiche.emails.destinataires.sort(), ['boite-rtpa@example.org', 'camille@example.org']);
+
+  let etat = await (await fetch(`${base}/api/gestion/parametres`, { headers: avecSession })).json();
+  assert.equal(etat.emails.aEnvoyer, 2);
+  assert.equal(etat.emails.serveur.serveur, 'smtp.example.org:587');
+  assert.doesNotMatch(JSON.stringify(etat.emails), /pass/i);
+
+  // Le serveur d'envoi revient : la minuterie renvoie les messages dont l'heure est venue.
+  panne = null;
+  db.prepare("UPDATE envois SET prochain_essai = '2000-01-01T00:00:00.000Z'").run();
+  // (même minuterie que index.js, appelée ici directement)
+  const { creerEnvois } = await import('../src/envois.js');
+  assert.equal(await creerEnvois({ db, messagerie: { envoyer: async (m) => { envoyes.push(m); } } }).relancer(), 2);
+  assert.equal(envoyes.length, 2);
+  fiche = await (await fetch(`${base}/api/gestion/demandes/${reference}`, { headers: avecSession })).json();
+  assert.ok(fiche.emails.envois.every((e) => e.statut === 'envoye' && e.tentatives === 2 && !e.erreur));
+});
+
+test('e-mails : refus définitif du serveur (5xx), puis relance par le RTPA', async () => {
+  panne = Object.assign(new Error('Invalid login'), { code: 'EAUTH', responseCode: 535, response: '535 5.7.8 Authentication failed', permanent: true });
+  const { reference } = await (await poster('/api/demandes', DEMANDE)).json();
+  const { cookie } = await seConnecter();
+  let etat = await (await fetch(`${base}/api/gestion/parametres`, { headers: { Cookie: cookie } })).json();
+  assert.equal(etat.emails.echecs, 2);
+  assert.match(etat.emails.derniersEchecs[0].erreur, /^EAUTH 535 : 535 5\.7\.8 Authentication failed$/);
+  assert.equal(etat.emails.derniersEchecs[0].prochainEssai, null);
+
+  panne = null;
+  etat = await (await envoyer('POST', '/api/gestion/parametres/emails-relance', null, cookie)).json();
+  assert.equal(etat.relances, 2);
+  assert.equal(etat.emails.echecs, 0);
+  assert.equal(envoyes.length, 2);
+  assert.ok(envoyes.every((m) => m.texte.includes(reference)));
+});
+
+test('e-mails : le RTPA force le renvoi depuis la fiche, selon son état', async () => {
+  const { reference } = await (await poster('/api/demandes', DEMANDE)).json();
+  const { cookie } = await seConnecter();
+  const avecSession = { Cookie: cookie };
+
+  envoyes = [];
+  let r = await envoyer('POST', `/api/gestion/demandes/${reference}/emails`, null, cookie);
+  assert.equal(r.status, 200);
+  let corps = await r.json();
+  assert.deepEqual(corps.envois.map((e) => [e.destinataire, e.statut, e.demandePar]), [
+    ['boite-rtpa@example.org', 'envoye', 'rtpa@example.org'],
+    ['camille@example.org', 'envoye', 'rtpa@example.org'],
+  ]);
+  // Les accusés du dépôt, déjà partis, restent ; un nouvel envoi ne remplace que ce qui n'est pas parti.
+  assert.deepEqual(corps.historique.map((e) => e.statut), ['envoye', 'envoye', 'envoye', 'envoye']);
+
+  // Autorisation signée : le PDF signé est rejoint, au bénévole et à la boîte du RTPA.
+  await poster(`/api/gestion/demandes/${reference}/signer`, { vehicules: ['VL'], signature: SIGNATURE }, avecSession);
+  envoyes = [];
+  corps = await (await envoyer('POST', `/api/gestion/demandes/${reference}/emails`, null, cookie)).json();
+  assert.equal(envoyes.length, 2);
+  for (const m of envoyes) {
+    assert.equal(m.pieceJointe.nom, `Autorisation_conduite_${reference}_EXEMPLE_Camille.pdf`);
+    assert.equal(new TextDecoder().decode(m.pieceJointe.contenu.slice(0, 5)), '%PDF-');
+  }
+  assert.ok(envoyes.find((m) => m.a === 'camille@example.org').texte.includes('ci-joint votre autorisation de conduite signée'));
+
+  // En échec, la réponse le dit : la fiche affiche l'erreur.
+  panne = Object.assign(new Error('Greeting never received'), { code: 'ETIMEDOUT' });
+  corps = await (await envoyer('POST', `/api/gestion/demandes/${reference}/emails`, null, cookie)).json();
+  assert.ok(corps.envois.every((e) => e.statut === 'a_envoyer' && /Greeting never received/.test(e.erreur)));
+  // Renvoi réussi ensuite : les messages en échec sont remplacés, plus retentés ni comptés.
+  panne = null;
+  corps = await (await envoyer('POST', `/api/gestion/demandes/${reference}/emails`, null, cookie)).json();
+  assert.deepEqual(corps.historique.slice(0, 4).map((e) => e.statut), ['envoye', 'envoye', 'remplace', 'remplace']);
+  const etat = await (await fetch(`${base}/api/gestion/parametres`, { headers: avecSession })).json();
+  assert.equal(etat.emails.aEnvoyer + etat.emails.echecs, 0);
+
+  const { n } = db.prepare("SELECT COUNT(*) AS n FROM journal WHERE action = 'emails.renvoyes' AND reference = ?").get(reference);
+  assert.equal(n, 4);
+  assert.equal((await envoyer('POST', '/api/gestion/demandes/AC-2026-9999/emails', null, cookie)).status, 404);
+  assert.equal((await fetch(`${base}/api/gestion/demandes/${reference}/emails`, { method: 'POST', headers: ORIGINE })).status, 401);
+});
+
+test('e-mails : envoi de test au compte connecté, erreur du serveur affichée', async () => {
+  const { cookie } = await seConnecter();
+  let corps = await (await envoyer('POST', '/api/gestion/parametres/email-test', null, cookie)).json();
+  assert.equal(corps.test.statut, 'envoye');
+  assert.equal(corps.test.destinataire, 'rtpa@example.org');
+  assert.equal(envoyes.at(-1).a, 'rtpa@example.org');
+
+  panne = Object.assign(new Error('Sender address rejected'), { code: 'EENVELOPE', responseCode: 553, permanent: true });
+  corps = await (await envoyer('POST', '/api/gestion/parametres/email-test', null, cookie)).json();
+  assert.equal(corps.test.statut, 'echec');
+  assert.equal(corps.test.erreur, 'EENVELOPE 553 : Sender address rejected');
 });

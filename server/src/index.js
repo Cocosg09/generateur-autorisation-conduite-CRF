@@ -8,12 +8,23 @@ import { creerGenerateurPdf } from './pdf-serveur.js';
 const config = lireConfig();
 const db = ouvrirBase(config.fichierBase);
 const messagerie = creerMessagerie(config.smtp, { production: config.production });
-const { app, demandes, auth } = creerApp({
+const { app, demandes, auth, envois } = creerApp({
   db,
   config,
   messagerie,
   genererPdf: creerGenerateurPdf(config.dossierSite),
 });
+
+if (!messagerie.configuree) {
+  console.warn(`SMTP non configuré : ${config.production ? 'aucun e-mail ne partira' : 'e-mails affichés dans la console'}`);
+} else {
+  console.log(`E-mails envoyés par ${messagerie.description.serveur} (${messagerie.description.chiffrement}), expéditeur ${messagerie.description.expediteur}`);
+}
+
+// Nouveaux essais des e-mails en échec passager (et de ceux interrompus par un redémarrage).
+const relancer = () => envois.relancer().catch((e) => console.error('Relance des e-mails :', e));
+relancer();
+setInterval(relancer, 60_000).unref();
 
 if (!config.connexionConfiguree) {
   console.warn('Connexion Gestion des DPS non configurée : espace gestion inaccessible');

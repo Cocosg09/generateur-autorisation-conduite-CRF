@@ -124,7 +124,7 @@ export const nomFichier = (d, prefixe = 'Autorisation_conduite', extension = 'pd
   return `${prefixe}_${d.reference}_${propre(d.nom.toUpperCase())}_${propre(d.prenom)}.${extension}`;
 };
 
-export function creerServiceDemandes({ db, config, parametres, messagerie, genererPdf, maintenant = () => new Date() }) {
+export function creerServiceDemandes({ db, config, parametres, envois, genererPdf, maintenant = () => new Date() }) {
   const donneesPdf = (d, { vehicules: v, rtpa, signatureRtpa } = {}) => ({
     ...d,
     annee: d.annee,
@@ -132,6 +132,155 @@ export function creerServiceDemandes({ db, config, parametres, messagerie, gener
     rtpa: { ...config.structure, nom: rtpa?.nom ?? d.rtpa?.nom ?? '' },
     signatureRtpa: signatureRtpa ?? d.signatureRtpa,
   });
+
+  /**
+   * E-mails qui correspondent à l'état actuel d'une demande : ceux envoyés à chaque étape, et ceux que
+   * le RTPA renvoie depuis la fiche. Ni lien ni donnée du permis : la messagerie de la Croix-Rouge
+   * bloque les liens. Le PDF signé est joint au moment de l'envoi (sa dernière version).
+   */
+  const messages = (d, { modification = false } = {}) => {
+    const signataire = (rtpa) => [rtpa.nom, `${config.structure.fonction} – ${config.structure.structure}`];
+    const nomComplet = `${d.prenom} ${d.nom}`;
+    const boite = parametres.emailRtpa();
+    switch (d.statut) {
+      case 'en_attente':
+        return [
+          {
+            a: boite,
+            sujet: `Nouvelle demande d'autorisation de conduite ${d.reference}`,
+            texte: [
+              'Bonjour,',
+              '',
+              `Une nouvelle demande d'autorisation de conduite a été déposée par ${nomComplet}.`,
+              '',
+              `Référence : ${d.reference}`,
+              '',
+              "Elle est à traiter dans l'espace gestion du générateur d'autorisation de conduite.",
+              '',
+              'Message automatique, merci de ne pas y répondre.',
+            ].join('\n'),
+          },
+          {
+            a: d.email,
+            sujet: `Votre demande d'autorisation de conduite ${d.reference}`,
+            texte: [
+              `Bonjour ${d.prenom},`,
+              '',
+              "Votre demande d'autorisation de conduite a bien été transmise au référent territorial du parc automobile (RTPA).",
+              '',
+              `Référence : ${d.reference}`,
+              '',
+              'Vous recevrez le document signé par e-mail dès son traitement.',
+              '',
+              'Message automatique, merci de ne pas y répondre.',
+            ].join('\n'),
+          },
+        ];
+      case 'signee': {
+        const autorises = d.vehiculesAutorises.join(', ');
+        const pieceJointe = nomFichier(d);
+        if (d.renouvellementDe) {
+          return [
+            {
+              a: d.email,
+              sujet: `Votre autorisation de conduite ${d.annee} (${d.reference})`,
+              texte: [
+                `Bonjour ${d.prenom},`,
+                '',
+                `Votre autorisation de conduite a été renouvelée pour ${d.annee} par le RTPA. Vous trouverez ci-joint la nouvelle autorisation signée, établie à partir de la précédente (${d.renouvellementDe}).`,
+                '',
+                `Référence : ${d.reference}`,
+                `Véhicules autorisés : ${autorises}`,
+                '',
+                ...signataire(d.rtpa),
+              ].join('\n'),
+              pieceJointe,
+            },
+            {
+              a: boite,
+              sujet: `Autorisation de conduite renouvelée ${d.reference}`,
+              texte: `Autorisation ${d.reference} de ${nomComplet}, renouvellement pour ${d.annee} de ${d.renouvellementDe}, signée par ${d.rtpa.nom} (${autorises}).\n\nCopie automatique.`,
+              pieceJointe,
+            },
+          ];
+        }
+        return [
+          {
+            a: d.email,
+            sujet: modification
+              ? `Votre autorisation de conduite ${d.reference} (nouvelle version)`
+              : `Votre autorisation de conduite ${d.reference}`,
+            texte: [
+              `Bonjour ${d.prenom},`,
+              '',
+              modification
+                ? 'Les véhicules de votre autorisation de conduite ont été modifiés par le RTPA. Vous trouverez ci-joint la nouvelle version signée, qui remplace la précédente.'
+                : 'Vous trouverez ci-joint votre autorisation de conduite signée.',
+              '',
+              `Référence : ${d.reference}`,
+              `Véhicules autorisés : ${autorises}`,
+              '',
+              ...signataire(d.rtpa),
+            ].join('\n'),
+            pieceJointe,
+          },
+          // Copie pour l'archivage de la boîte du RTPA.
+          {
+            a: boite,
+            sujet: modification
+              ? `Autorisation de conduite modifiée ${d.reference}`
+              : `Autorisation de conduite signée ${d.reference}`,
+            texte: `Autorisation ${d.reference} de ${nomComplet}, ${modification ? 'modifiée' : 'signée'} par ${d.rtpa.nom} (${autorises}).\n\nCopie automatique.`,
+            pieceJointe,
+          },
+        ];
+      }
+      case 'refusee':
+        return [
+          {
+            a: d.email,
+            sujet: `Votre demande d'autorisation de conduite ${d.reference}`,
+            texte: [
+              `Bonjour ${d.prenom},`,
+              '',
+              "Votre demande d'autorisation de conduite n'a pas été acceptée.",
+              '',
+              `Référence : ${d.reference}`,
+              `Motif : ${d.motifRefus}`,
+              '',
+              ...signataire(d.rtpa),
+            ].join('\n'),
+          },
+        ];
+      case 'annulee':
+        return [
+          {
+            a: d.email,
+            sujet: `Annulation de votre autorisation de conduite ${d.reference}`,
+            texte: [
+              `Bonjour ${d.prenom},`,
+              '',
+              "Votre autorisation de conduite a été annulée par le référent territorial du parc automobile (RTPA) : elle n'est plus valable.",
+              '',
+              `Référence : ${d.reference}`,
+              `Motif : ${d.annulation.motif}`,
+              '',
+              ...signataire(d.annulation.rtpa),
+            ].join('\n'),
+          },
+          {
+            a: boite,
+            sujet: `Autorisation de conduite annulée ${d.reference}`,
+            texte: `Autorisation ${d.reference} de ${nomComplet}, annulée par ${d.annulation.rtpa.nom}.\nMotif : ${d.annulation.motif}\n\nCopie automatique.`,
+          },
+        ];
+      default:
+        return [];
+    }
+  };
+
+  /** Envoi des e-mails de l'état actuel ; un échec n'interrompt jamais l'action (il est gardé et retenté). */
+  const prevenir = (reference, options) => envois.envoyer(messages(service.obtenir(reference), options), { reference });
 
   const service = {
     async deposer(corps, origine = 'bénévole') {
@@ -148,41 +297,7 @@ export function creerServiceDemandes({ db, config, parametres, messagerie, gener
          VALUES (?, ?, ?, ?, 'en_attente', ?, ?, ?)`,
       ).run(reference, annee, suivant, date.toISOString(), JSON.stringify(benevole), piece?.contenu ?? null, piece?.type ?? null);
       journaliser(db, `${origine} ${benevole.email}`, 'demande.deposee', reference);
-
-      const nomComplet = `${benevole.prenom} ${benevole.nom}`;
-      // Ni lien ni donnée du permis : la messagerie de la Croix-Rouge bloque les liens.
-      await Promise.allSettled([
-        messagerie.envoyer({
-          a: parametres.emailRtpa(),
-          sujet: `Nouvelle demande d'autorisation de conduite ${reference}`,
-          texte: [
-            'Bonjour,',
-            '',
-            `Une nouvelle demande d'autorisation de conduite a été déposée par ${nomComplet}.`,
-            '',
-            `Référence : ${reference}`,
-            '',
-            "Elle est à traiter dans l'espace gestion du générateur d'autorisation de conduite.",
-            '',
-            'Message automatique, merci de ne pas y répondre.',
-          ].join('\n'),
-        }),
-        messagerie.envoyer({
-          a: benevole.email,
-          sujet: `Votre demande d'autorisation de conduite ${reference}`,
-          texte: [
-            `Bonjour ${benevole.prenom},`,
-            '',
-            "Votre demande d'autorisation de conduite a bien été transmise au référent territorial du parc automobile (RTPA).",
-            '',
-            `Référence : ${reference}`,
-            '',
-            'Vous recevrez le document signé par e-mail dès son traitement.',
-            '',
-            'Message automatique, merci de ne pas y répondre.',
-          ].join('\n'),
-        }),
-      ]);
+      await prevenir(reference);
       return { reference };
     },
 
@@ -266,39 +381,7 @@ export function creerServiceDemandes({ db, config, parametres, messagerie, gener
       ).run(JSON.stringify(autorises), JSON.stringify(rtpa), JSON.stringify(sig), date, pdf, reference, depuis);
       if (resultat.changes !== 1) throw new DemandeDejaTraitee(reference);
       journaliser(db, `rtpa ${compte.email}`, action, reference);
-
-      const pieceJointe = { nom: nomFichier(d), contenu: pdf };
-      await Promise.allSettled([
-        messagerie.envoyer({
-          a: d.email,
-          sujet: modification
-            ? `Votre autorisation de conduite ${reference} (nouvelle version)`
-            : `Votre autorisation de conduite ${reference}`,
-          texte: [
-            `Bonjour ${d.prenom},`,
-            '',
-            modification
-              ? 'Les véhicules de votre autorisation de conduite ont été modifiés par le RTPA. Vous trouverez ci-joint la nouvelle version signée, qui remplace la précédente.'
-              : 'Vous trouverez ci-joint votre autorisation de conduite signée.',
-            '',
-            `Référence : ${reference}`,
-            `Véhicules autorisés : ${autorises.join(', ')}`,
-            '',
-            `${rtpa.nom}`,
-            `${config.structure.fonction} – ${config.structure.structure}`,
-          ].join('\n'),
-          pieceJointe,
-        }),
-        // Copie pour l'archivage de la boîte du RTPA.
-        messagerie.envoyer({
-          a: parametres.emailRtpa(),
-          sujet: modification
-            ? `Autorisation de conduite modifiée ${reference}`
-            : `Autorisation de conduite signée ${reference}`,
-          texte: `Autorisation ${reference} de ${d.prenom} ${d.nom}, ${modification ? 'modifiée' : 'signée'} par ${rtpa.nom} (${autorises.join(', ')}).\n\nCopie automatique.`,
-          pieceJointe,
-        }),
-      ]);
+      await prevenir(reference, { modification });
       return { reference, statut: 'signee' };
     },
 
@@ -322,21 +405,7 @@ export function creerServiceDemandes({ db, config, parametres, messagerie, gener
       ).run(JSON.stringify(rtpa), motif, maintenant().toISOString(), reference);
       if (resultat.changes !== 1) throw new DemandeDejaTraitee(reference);
       journaliser(db, `rtpa ${compte.email}`, 'demande.refusee', reference);
-      await messagerie.envoyer({
-        a: d.email,
-        sujet: `Votre demande d'autorisation de conduite ${reference}`,
-        texte: [
-          `Bonjour ${d.prenom},`,
-          '',
-          "Votre demande d'autorisation de conduite n'a pas été acceptée.",
-          '',
-          `Référence : ${reference}`,
-          `Motif : ${motif}`,
-          '',
-          `${rtpa.nom}`,
-          `${config.structure.fonction} – ${config.structure.structure}`,
-        ].join('\n'),
-      }).catch(() => {});
+      await prevenir(reference);
       return { reference, statut: 'refusee' };
     },
 
@@ -355,28 +424,7 @@ export function creerServiceDemandes({ db, config, parametres, messagerie, gener
       ).run(JSON.stringify(annulation), reference);
       if (resultat.changes !== 1) throw new DemandeNonSignee(reference);
       journaliser(db, `rtpa ${compte.email}`, 'demande.annulee', reference);
-      await Promise.allSettled([
-        messagerie.envoyer({
-          a: d.email,
-          sujet: `Annulation de votre autorisation de conduite ${reference}`,
-          texte: [
-            `Bonjour ${d.prenom},`,
-            '',
-            "Votre autorisation de conduite a été annulée par le référent territorial du parc automobile (RTPA) : elle n'est plus valable.",
-            '',
-            `Référence : ${reference}`,
-            `Motif : ${motif}`,
-            '',
-            `${rtpa.nom}`,
-            `${config.structure.fonction} – ${config.structure.structure}`,
-          ].join('\n'),
-        }),
-        messagerie.envoyer({
-          a: parametres.emailRtpa(),
-          sujet: `Autorisation de conduite annulée ${reference}`,
-          texte: `Autorisation ${reference} de ${d.prenom} ${d.nom}, annulée par ${rtpa.nom}.\nMotif : ${motif}\n\nCopie automatique.`,
-        }),
-      ]);
+      await prevenir(reference);
       return { reference, statut: 'annulee' };
     },
 
@@ -429,33 +477,23 @@ export function creerServiceDemandes({ db, config, parametres, messagerie, gener
          FROM demandes WHERE reference = ?`,
       ).run(nouvelle, annee, suivant, date, JSON.stringify(autorises), JSON.stringify(rtpa), JSON.stringify(sig), date, pdf, reference);
       journaliser(db, `rtpa ${compte.email}`, 'demande.renouvelee', nouvelle);
-
-      const pieceJointe = { nom: nomFichier({ ...d, reference: nouvelle }), contenu: pdf };
-      await Promise.allSettled([
-        messagerie.envoyer({
-          a: d.email,
-          sujet: `Votre autorisation de conduite ${annee} (${nouvelle})`,
-          texte: [
-            `Bonjour ${d.prenom},`,
-            '',
-            `Votre autorisation de conduite a été renouvelée pour ${annee} par le RTPA. Vous trouverez ci-joint la nouvelle autorisation signée, établie à partir de la précédente (${reference}).`,
-            '',
-            `Référence : ${nouvelle}`,
-            `Véhicules autorisés : ${autorises.join(', ')}`,
-            '',
-            `${rtpa.nom}`,
-            `${config.structure.fonction} – ${config.structure.structure}`,
-          ].join('\n'),
-          pieceJointe,
-        }),
-        messagerie.envoyer({
-          a: parametres.emailRtpa(),
-          sujet: `Autorisation de conduite renouvelée ${nouvelle}`,
-          texte: `Autorisation ${nouvelle} de ${d.prenom} ${d.nom}, renouvellement pour ${annee} de ${reference}, signée par ${rtpa.nom} (${autorises.join(', ')}).\n\nCopie automatique.`,
-          pieceJointe,
-        }),
-      ]);
+      await prevenir(nouvelle);
       return { reference: nouvelle, statut: 'signee', annee };
+    },
+
+    /**
+     * Le RTPA force l'envoi des e-mails de l'état actuel de la demande (au bénévole, copie à la boîte
+     * du RTPA) : après un échec, ou si le bénévole dit ne rien avoir reçu.
+     */
+    async renvoyerEmails(reference, compte) {
+      const d = service.obtenir(reference);
+      journaliser(db, `rtpa ${compte.email}`, 'emails.renvoyes', reference);
+      return envois.envoyer(messages(d), { reference, par: compte.email });
+    },
+
+    /** Destinataires d'un renvoi depuis la fiche, affichés avant de confirmer. */
+    destinatairesEmails(d) {
+      return [...new Set(messages(d).map((m) => m.a))];
     },
 
     /** Une demande refusée repasse en attente : le RTPA pourra la signer (ou la refuser à nouveau). */
@@ -496,6 +534,7 @@ export function creerServiceDemandes({ db, config, parametres, messagerie, gener
         .prepare('DELETE FROM demandes WHERE cree_le < ? AND annee < ?')
         .run(limite, maintenant().getFullYear());
       db.prepare('DELETE FROM journal WHERE date < ?').run(limite);
+      db.prepare('DELETE FROM envois WHERE cree_le < ?').run(limite);
       return changes;
     },
   };

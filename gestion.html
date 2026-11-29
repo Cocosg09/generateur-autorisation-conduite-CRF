@@ -139,6 +139,16 @@
           <button type="button" class="secondaire" id="btn-garder">Garder l'autorisation</button>
         </div>
       </form>
+
+      <div class="carte" id="bloc-emails">
+        <h2>E-mails</h2>
+        <p class="aide" id="aide-emails"></p>
+        <ul class="liste-reglages" id="liste-emails"></ul>
+        <p class="aide" id="emails-vide" hidden>Aucun e-mail enregistré pour cette demande.</p>
+        <div class="actions">
+          <button type="button" class="secondaire" id="btn-renvoyer-emails">Renvoyer les e-mails</button>
+        </div>
+      </div>
     </section>
     <section id="vue-parametres" hidden>
       <a class="lien" href="#/">← Toutes les demandes</a>
@@ -169,6 +179,19 @@
             <input name="email" type="email" required autocomplete="off"></label>
           <button type="submit" class="principal">Enregistrer</button>
         </form>
+      </div>
+
+      <div class="carte">
+        <h2>Envoi des e-mails</h2>
+        <p class="aide">Avis de nouvelles demandes, autorisations signées, refus et annulations. Un envoi qui échoue
+          est retenté automatiquement pendant environ une heure ; chaque fiche montre ses e-mails et permet de les renvoyer.</p>
+        <p id="etat-emails"></p>
+        <p class="erreur" id="erreur-emails" hidden></p>
+        <ul class="liste-reglages" id="liste-echecs-emails"></ul>
+        <div class="actions">
+          <button type="button" class="secondaire" id="btn-email-test">M'envoyer un e-mail de test</button>
+          <button type="button" class="secondaire" id="btn-emails-relance" hidden>Relancer les envois en échec</button>
+        </div>
       </div>
 
       <div class="carte">

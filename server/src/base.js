@@ -57,6 +57,27 @@ const SCHEMA = `
     PRIMARY KEY (reference, piece)
   );
 
+  -- File d'envoi des e-mails : chaque message, son état et la dernière erreur du serveur d'envoi.
+  CREATE TABLE IF NOT EXISTS envois (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    reference      TEXT REFERENCES demandes (reference) ON DELETE CASCADE, -- NULL : e-mail de test
+    cree_le        TEXT NOT NULL,
+    demande_par    TEXT,                   -- compte qui a forcé l'envoi ; NULL pour un envoi automatique
+    destinataire   TEXT NOT NULL,
+    sujet          TEXT NOT NULL,
+    texte          TEXT NOT NULL,
+    piece_jointe   TEXT,                   -- nom du PDF signé de la demande, joint au moment de l'envoi
+    -- remplace : plus envoyé, un message plus récent de la même demande part au même destinataire
+    statut         TEXT NOT NULL CHECK (statut IN ('a_envoyer', 'envoye', 'echec', 'remplace')),
+    tentatives     INTEGER NOT NULL DEFAULT 0,
+    essai_le       TEXT,
+    prochain_essai TEXT,
+    envoye_le      TEXT,
+    erreur         TEXT
+  );
+  CREATE INDEX IF NOT EXISTS envois_reference ON envois (reference, id);
+  CREATE INDEX IF NOT EXISTS envois_statut ON envois (statut, prochain_essai);
+
   CREATE TABLE IF NOT EXISTS journal (
     id        INTEGER PRIMARY KEY AUTOINCREMENT,
     date      TEXT NOT NULL,

@@ -52,6 +52,23 @@ Les bénévoles remplissent et signent en ligne leur **Charte du conducteur / Au
 - Les demandes (identité, permis, signatures, autorisation préfectorale, PDF) sont gardées `RETENTION_JOURS` jours (400 par défaut,
   environ 13 mois), puis supprimées automatiquement ; un renouvellement est gardé au moins jusqu'à la fin de son année. Chaque action est inscrite dans un journal en ajout seul.
 
+### E-mails
+
+Chaque e-mail (avis de nouvelle demande, accusé de réception, autorisation signée, refus, annulation,
+renouvellement) est enregistré dans une file d'envoi avant de partir par le serveur SMTP (`SMTP_*`). Un échec
+n'interrompt jamais l'action du bénévole ou du RTPA : il est gardé avec la réponse du serveur d'envoi, et
+retenté automatiquement 5, 10, 20 puis 40 minutes plus tard (sauf refus définitif du serveur, 5xx :
+identifiants, expéditeur ou destinataire refusés). Chaque échec est aussi écrit dans les journaux du conteneur.
+
+- **La fiche d'une demande** montre ses e-mails (envoyé, nouvel essai prévu, non envoyé et pourquoi) et un
+  bouton **Renvoyer les e-mails**, qui envoie aussitôt ceux de son état actuel : accusé et avis au RTPA pour
+  une demande en attente, autorisation signée (PDF joint) au bénévole avec copie au RTPA, refus, annulation.
+  Un renvoi réussi remplace les messages qui n'étaient pas partis (`emails.renvoyes` au journal).
+- **La page Paramètres** montre le serveur utilisé (sans le mot de passe), le dernier envoi et les derniers
+  échecs, avec **M'envoyer un e-mail de test** (au compte connecté) et **Relancer les envois en échec**.
+- Le chiffrement suit le port : 465 en TLS direct, 587 en STARTTLS, quel que soit `SMTP_SECURE` ; il ne
+  compte que pour un autre port. Sans `SMTP_HOST` en production, rien ne part et la fiche le dit.
+
 ### Lien avec Stock Secours
 
 Le logiciel de logistique **Stock Secours** lit les autorisations **signées** (e-mail du bénévole, véhicules

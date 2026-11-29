@@ -247,6 +247,13 @@ textarea {
 .etapes-script { margin: 16px 0 8px; padding-left: 22px; }
 .etapes-script li { margin-bottom: 4px; }
 .depot-drive { display: block; }
+.envoi { display: grid; gap: 2px; min-width: 0; flex: 1 1 280px; }
+.envoi .destinataire { word-break: break-all; }
+.envoi .statut-envoi.envoye { color: #1e6b34; }
+.envoi .statut-envoi.a_envoyer { color: #7a5300; }
+.envoi .statut-envoi.echec { color: var(--rouge-fonce); font-weight: 600; }
+.envoi .statut-envoi.remplace { color: var(--gris); }
+.envoi .detail-erreur { font-size: .85rem; color: var(--gris); word-break: break-word; }
 textarea.code { font: .78rem/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre; overflow: auto; }
 
 @media (max-width: 560px) {

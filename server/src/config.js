@@ -47,7 +47,8 @@ export function lireConfig(env = process.env) {
     smtp: {
       host: texte(env, 'SMTP_HOST'),
       port: entier(env, 'SMTP_PORT', 587),
-      secure: env.SMTP_SECURE === 'true',
+      // Vide : déduit du port (465 en TLS direct, sinon STARTTLS) ; voir chiffrement() dans mail.js.
+      secure: env.SMTP_SECURE?.trim() ? env.SMTP_SECURE.trim() === 'true' : undefined,
       user: texte(env, 'SMTP_USER'),
       password: texte(env, 'SMTP_PASS'),
       expediteur: texte(env, 'SMTP_FROM', 'Autorisation de conduite <no-reply@localhost>'),

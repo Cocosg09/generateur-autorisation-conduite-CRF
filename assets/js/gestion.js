@@ -1,5 +1,6 @@
 // Espace gestion du RTPA : liste des demandes, signature ou refus, modification, renouvellement ou
-// annulation d'une autorisation signée, réouverture ou suppression d'une demande refusée, paramètres (dont le dépôt sur le Drive).
+// annulation d'une autorisation signée, réouverture ou suppression d'une demande refusée, suivi et renvoi des
+// e-mails, paramètres (envoi des e-mails, dépôt sur le Drive).
 import { VEHICULES, libelleVehicule, SIG_W, SIG_H } from './pdf.js';
 import { PadSignature } from './signature.js';
 import {
@@ -126,7 +127,32 @@ async function afficherParametres(etat) {
   }
 
   $('#form-email-rtpa').elements.email.value = etat.emailRtpa;
+  afficherEtatEmails(etat.emails);
   afficherDrive(etat.drive);
+}
+
+function afficherEtatEmails({ configuree, serveur, aEnvoyer, echecs, dernierEnvoi, derniersEchecs }) {
+  const morceaux = [];
+  if (!configuree) {
+    morceaux.push("Aucun serveur d'envoi configuré (SMTP_HOST vide dans infra/.env) : aucun e-mail ne part.");
+  } else if (serveur) {
+    morceaux.push(`Serveur ${serveur.serveur} (${serveur.chiffrement})${serveur.utilisateur ? `, compte ${serveur.utilisateur}` : ''}, expéditeur « ${serveur.expediteur} ».`);
+  }
+  morceaux.push(dernierEnvoi ? `Dernier e-mail envoyé le ${dateHeure(dernierEnvoi)}.` : 'Aucun e-mail envoyé pour le moment.');
+  if (aEnvoyer) morceaux.push(`${pluriel(aEnvoyer, 'e-mail')} en attente d'un nouvel essai.`);
+  $('#etat-emails').textContent = morceaux.join(' ');
+  const alerte = !configuree
+    ? null
+    : echecs
+      ? `${pluriel(echecs, 'e-mail')} non envoyé${echecs > 1 ? 's' : ''} après plusieurs essais ou refusé${echecs > 1 ? 's' : ''} par le serveur.`
+      : null;
+  $('#erreur-emails').textContent = alerte ?? '';
+  $('#erreur-emails').hidden = !alerte;
+  $('#btn-emails-relance').hidden = !echecs;
+
+  const liste = $('#liste-echecs-emails');
+  liste.innerHTML = '';
+  for (const e of derniersEchecs) liste.append(ligneEnvoi(e, { avecReference: true }));
 }
 
 const pluriel = (n, mot) => `${n} ${mot}${n > 1 ? 's' : ''}`;
@@ -195,6 +221,28 @@ $('#form-email-rtpa').addEventListener('submit', async (ev) => {
   await modifierParametres(null, () => api('/api/gestion/parametres/email-rtpa', { methode: 'PUT', corps: { email } }),
     `Les avis de nouvelles demandes iront à ${email}.`);
 });
+
+$('#btn-email-test').addEventListener('click', async (ev) => {
+  const bouton = ev.currentTarget;
+  bouton.disabled = true;
+  try {
+    const { test, ...etat } = await api('/api/gestion/parametres/email-test', { methode: 'POST' });
+    notifier(test.statut === 'envoye'
+      ? `E-mail de test envoyé à ${test.destinataire} : vérifiez sa réception (et les indésirables).`
+      : `L'e-mail de test n'est pas parti : ${test.erreur}`);
+    await afficherParametres(etat);
+  } catch (e) {
+    gererErreur(e);
+  } finally {
+    bouton.disabled = false;
+  }
+});
+
+$('#btn-emails-relance').addEventListener('click', () => modifierParametres(
+  'Relancer maintenant les e-mails non envoyés des 30 derniers jours ?',
+  () => api('/api/gestion/parametres/emails-relance', { methode: 'POST' }),
+  'Envois relancés : voir leur état ci-dessous.',
+));
 
 $('#form-drive-dossier').addEventListener('submit', async (ev) => {
   ev.preventDefault();
@@ -303,7 +351,7 @@ $('#recherche').addEventListener('input', dessinerListe);
 
 let courante;
 
-async function ouvrirDemande(reference) {
+async function ouvrirDemande(reference, { garderPosition = false } = {}) {
   afficher('#vue-detail');
   let reponse;
   try {
@@ -362,6 +410,7 @@ async function ouvrirDemande(reference) {
     dl.append(element('dt', { textContent: 'Google Drive' }), dd);
   }
   afficherPrefectorale(d);
+  afficherEmails(d, reponse.emails);
 
   const enAttente = d.statut === 'en_attente';
   $('#form-refus').hidden = true;
@@ -373,9 +422,9 @@ async function ouvrirDemande(reference) {
     $('#form-signature').hidden = true;
     const refusee = d.statut === 'refusee';
     $('#texte-traite').textContent = {
-      signee: `Autorisation signée et envoyée par e-mail à ${d.email}.`,
-      refusee: 'Demande refusée ; le bénévole en a été informé par e-mail. Vous pouvez la rouvrir pour la traiter à nouveau, ou la supprimer définitivement.',
-      annulee: `Autorisation annulée ; le bénévole en a été informé par e-mail et elle n'est plus transmise à Stock Secours.${
+      signee: `Autorisation signée ; le document est envoyé par e-mail à ${d.email} (suivi dans « E-mails » ci-dessous).`,
+      refusee: 'Demande refusée ; le bénévole en est informé par e-mail. Vous pouvez la rouvrir pour la traiter à nouveau, ou la supprimer définitivement.',
+      annulee: `Autorisation annulée ; le bénévole en est informé par e-mail et elle n'est plus transmise à Stock Secours.${
         !surDrive ? '' : drive.actif
           ? ' Les documents déposés sur le Google Drive seront mis à la corbeille au prochain passage du script.'
           : ' Les documents déjà déposés sur le Google Drive y restent : supprimez-les si besoin.'}`,
@@ -389,8 +438,81 @@ async function ouvrirDemande(reference) {
     $('#btn-rouvrir').hidden = !refusee;
     $('#btn-supprimer').hidden = !refusee;
   }
-  window.scrollTo({ top: 0 });
+  if (!garderPosition) window.scrollTo({ top: 0 });
 }
+
+const CONTENU_EMAILS = {
+  en_attente: "l'accusé de réception au bénévole et l'avis de nouvelle demande à la boîte du RTPA",
+  signee: "l'autorisation signée (PDF joint) au bénévole, avec une copie à la boîte du RTPA",
+  refusee: 'le refus et son motif au bénévole',
+  annulee: "l'annulation et son motif au bénévole, avec une copie à la boîte du RTPA",
+};
+
+/** Un e-mail de la file d'envoi : sujet, destinataire et état (envoyé, nouvel essai prévu, échec). */
+function ligneEnvoi(e, { avecReference = false } = {}) {
+  const li = element('li');
+  const bloc = element('span', { className: 'envoi' });
+  const sujet = element('strong', { textContent: e.sujet });
+  const destinataire = element('span', { className: 'aide destinataire', textContent: `À ${e.destinataire}` });
+  if (avecReference && e.reference) {
+    destinataire.append(' · ', element('a', { className: 'lien', href: `#/${e.reference}`, textContent: e.reference }));
+  }
+  let texte;
+  if (e.statut === 'envoye') {
+    texte = `Envoyé le ${dateHeure(e.envoyeLe)}`;
+  } else if (e.statut === 'echec') {
+    texte = `Non envoyé (${pluriel(e.tentatives, 'essai')})`;
+  } else if (e.statut === 'remplace') {
+    texte = 'Non envoyé, remplacé par un envoi plus récent';
+  } else if (e.erreur) {
+    texte = `Échec de l'essai ${e.tentatives}, nouvel essai automatique vers ${new Date(e.prochainEssai).toLocaleTimeString('fr-FR', { timeStyle: 'short' })}`;
+  } else {
+    texte = "En cours d'envoi";
+  }
+  if (e.demandePar) texte += ` · envoi demandé par ${e.demandePar}`;
+  else if (e.tentatives > 1 && e.statut === 'envoye') texte += ` (après ${e.tentatives} essais)`;
+  bloc.append(sujet, destinataire, element('span', { className: `statut-envoi ${e.statut}`, textContent: texte }));
+  if (e.erreur) bloc.append(element('span', { className: 'detail-erreur', textContent: `Erreur du serveur d'envoi : ${e.erreur}` }));
+  li.append(bloc);
+  return li;
+}
+
+function afficherEmails(d, { envois, destinataires }) {
+  $('#aide-emails').textContent = `« Renvoyer les e-mails » envoie maintenant ${CONTENU_EMAILS[d.statut]}.`;
+  const liste = $('#liste-emails');
+  liste.innerHTML = '';
+  for (const e of envois) liste.append(ligneEnvoi(e));
+  $('#emails-vide').hidden = envois.length > 0;
+  $('#btn-renvoyer-emails').dataset.destinataires = destinataires.join(', ');
+}
+
+/** Après une action, le RTPA sait si les e-mails qu'elle vient de déclencher sont partis. */
+function bilanEmails(message) {
+  const recents = courante.emails.envois.filter((e) => Date.now() - Date.parse(e.creeLe) < 120_000);
+  const rates = recents.filter((e) => e.statut !== 'envoye');
+  notifier(rates.length
+    ? `${message} Attention : ${pluriel(rates.length, 'e-mail')} non envoyé${rates.length > 1 ? 's' : ''}, voir « E-mails » dans la fiche.`
+    : `${message} E-mail envoyé au bénévole.`);
+}
+
+$('#btn-renvoyer-emails').addEventListener('click', async (ev) => {
+  const bouton = ev.currentTarget;
+  const { reference } = courante.demande;
+  if (!window.confirm(`Renvoyer maintenant les e-mails de la demande ${reference} à ${bouton.dataset.destinataires} ?`)) return;
+  bouton.disabled = true;
+  try {
+    const { envois } = await api(`/api/gestion/demandes/${encodeURIComponent(reference)}/emails`, { methode: 'POST' });
+    const rates = envois.filter((e) => e.statut !== 'envoye');
+    notifier(rates.length
+      ? `${pluriel(rates.length, 'e-mail')} non envoyé${rates.length > 1 ? 's' : ''} : ${rates[0].erreur}`
+      : `E-mails renvoyés à ${envois.map((e) => e.destinataire).join(', ')}.`);
+    await ouvrirDemande(reference, { garderPosition: true });
+  } catch (e) {
+    gererErreur(e);
+  } finally {
+    bouton.disabled = false;
+  }
+});
 
 /**
  * Une pièce sur le Drive : déposée (lien vers le fichier), ou en attente du prochain passage du script.
@@ -496,14 +618,15 @@ $('#form-signature').addEventListener('submit', async (ev) => {
       methode: 'POST', corps: { vehicules, signature: pad.traits() },
     });
     if (mode === 'renouveler') {
-      notifier(`Autorisation ${resultat.annee} ${resultat.reference} signée et envoyée au bénévole.`);
       location.hash = `#/${resultat.reference}`;
+      await ouvrirDemande(resultat.reference);
+      bilanEmails(`Autorisation ${resultat.annee} ${resultat.reference} signée.`);
       return;
     }
-    notifier(mode === 'modifier'
-      ? `Nouvelle version de l'autorisation ${reference} signée et envoyée au bénévole.`
-      : `Autorisation ${reference} signée et envoyée au bénévole.`);
     await ouvrirDemande(reference);
+    bilanEmails(mode === 'modifier'
+      ? `Nouvelle version de l'autorisation ${reference} signée.`
+      : `Autorisation ${reference} signée.`);
   } catch (e) {
     gererErreur(e);
   } finally {
@@ -528,8 +651,8 @@ $('#form-refus').addEventListener('submit', async (ev) => {
       methode: 'POST', corps: { motif: form.elements.motif.value },
     });
     form.reset();
-    notifier(`Demande ${reference} refusée.`);
     await ouvrirDemande(reference);
+    bilanEmails(`Demande ${reference} refusée.`);
   } catch (e) {
     gererErreur(e);
   }
@@ -555,8 +678,8 @@ $('#form-annulation').addEventListener('submit', async (ev) => {
     });
     form.reset();
     form.classList.remove('verifie');
-    notifier(`Autorisation ${reference} annulée ; le bénévole en est informé.`);
     await ouvrirDemande(reference);
+    bilanEmails(`Autorisation ${reference} annulée.`);
   } catch (e) {
     gererErreur(e);
   } finally {

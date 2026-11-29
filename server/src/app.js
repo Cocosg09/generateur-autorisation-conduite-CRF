@@ -2,11 +2,13 @@
 import express from 'express';
 import { join } from 'node:path';
 import { creerAuth } from './auth.js';
+import { journaliser } from './base.js';
 import { creerDepotDrive } from './drive.js';
 import {
   creerServiceDemandes, DemandeDejaTraitee, DemandeIntrouvable, DemandeNonRefusee, DemandeNonSignee, ErreurValidation,
   RenouvellementImpossible,
 } from './demandes.js';
+import { creerEnvois } from './envois.js';
 import { creerIntegrationStockSecours } from './integrations.js';
 import { creerParametres, ErreurParametre } from './parametres.js';
 
@@ -44,7 +46,8 @@ function limiteur(max, fenetreMs) {
 export function creerApp({ db, config, messagerie, genererPdf, fetch }) {
   const parametres = creerParametres({ db, config });
   parametres.initialiser();
-  const demandes = creerServiceDemandes({ db, config, parametres, messagerie, genererPdf });
+  const envois = creerEnvois({ db, messagerie });
+  const demandes = creerServiceDemandes({ db, config, parametres, envois, genererPdf });
   const auth = creerAuth({ db, config, parametres, fetch });
   const drive = creerDepotDrive({ db, config });
   const app = express();
@@ -127,7 +130,17 @@ export function creerApp({ db, config, messagerie, genererPdf, fetch }) {
       document: demandes.apercu(req.params.reference, req.compte),
       drive: drive.pourDemande(d.reference),
       renouvellement: demandes.renouvellement(d),
+      emails: { envois: envois.pourDemande(d.reference), destinataires: demandes.destinatairesEmails(d) },
     });
+  });
+  // Envoi forcé par le RTPA des e-mails de l'état actuel de la demande.
+  gestion.post('/demandes/:reference/emails', async (req, res, suivant) => {
+    try {
+      const resultat = await demandes.renvoyerEmails(req.params.reference, req.compte);
+      res.json({ envois: resultat, historique: envois.pourDemande(req.params.reference) });
+    } catch (e) {
+      suivant(e);
+    }
   });
   gestion.get('/demandes/:reference/pdf', (req, res) => {
     const { contenu, nom } = demandes.pdfSigne(req.params.reference);
@@ -195,6 +208,7 @@ export function creerApp({ db, config, messagerie, genererPdf, fetch }) {
     emailRtpa: parametres.emailRtpa(),
     connexionsRefusees: parametres.connexionsRefusees(),
     drive: drive.etat(),
+    emails: envois.etat(),
   });
   gestion.get('/parametres', (req, res) => res.json(etatParametres()));
   gestion.post('/gestionnaires', (req, res) => {
@@ -208,6 +222,27 @@ export function creerApp({ db, config, messagerie, genererPdf, fetch }) {
   gestion.put('/parametres/email-rtpa', (req, res) => {
     parametres.changerEmailRtpa(req.body?.email, req.compte);
     res.json(etatParametres());
+  });
+  // E-mail de test au compte connecté : montre tout de suite l'erreur du serveur d'envoi, s'il y en a une.
+  gestion.post('/parametres/email-test', async (req, res) => {
+    const [envoi] = await envois.envoyer([{
+      a: req.compte.email,
+      sujet: "Test d'envoi – générateur d'autorisation de conduite",
+      texte: [
+        `Bonjour ${req.compte.prenom},`,
+        '',
+        "Cet e-mail de test confirme que le générateur d'autorisation de conduite peut envoyer des messages.",
+        '',
+        'Message automatique, merci de ne pas y répondre.',
+      ].join('\n'),
+    }], { par: req.compte.email });
+    journaliser(db, req.compte.email, 'emails.test');
+    res.json({ ...etatParametres(), test: envoi });
+  });
+  gestion.post('/parametres/emails-relance', async (req, res) => {
+    const relances = await envois.relancerEchecs();
+    journaliser(db, req.compte.email, `emails.relance ${relances}`);
+    res.json({ ...etatParametres(), relances });
   });
   gestion.put('/parametres/drive-dossier', (req, res) => {
     drive.changerDossier(req.body?.dossier, req.compte);
@@ -266,5 +301,5 @@ export function creerApp({ db, config, messagerie, genererPdf, fetch }) {
     res.status(500).json({ erreur: 'Erreur interne' });
   });
 
-  return { app, demandes, auth };
+  return { app, demandes, auth, envois };
 }
