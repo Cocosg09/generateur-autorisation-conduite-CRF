@@ -4,9 +4,13 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:net';
 import { chiffrement, creerMessagerie, decrireErreur } from '../src/mail.js';
 
-/** Serveur SMTP minimal : accepte tout, ou refuse l'authentification (535) avec refuserAuth. */
-async function serveurSmtp({ refuserAuth = false } = {}) {
+/**
+ * Serveur SMTP minimal : accepte tout, ou refuse l'authentification (535) avec refuserAuth, ou les
+ * destinataires listés dans refuserA (550). Garde les destinataires de l'enveloppe (RCPT TO).
+ */
+async function serveurSmtp({ refuserAuth = false, refuserA = [] } = {}) {
   const recus = [];
+  const enveloppe = [];
   const serveur = createServer((socket) => {
     let donnees = null;
     let tampon = '';
@@ -29,14 +33,18 @@ async function serveurSmtp({ refuserAuth = false } = {}) {
         const commande = ligne.slice(0, 4).toUpperCase();
         if (commande === 'EHLO') socket.write('250-test\r\n250 AUTH PLAIN LOGIN\r\n');
         else if (commande === 'AUTH') repondre(refuserAuth ? '535 5.7.8 Authentication failed' : '235 2.7.0 Authentication successful');
-        else if (commande === 'DATA') { donnees = ''; repondre('354 End data with <CR><LF>.<CR><LF>'); }
+        else if (commande === 'RCPT') {
+          const adresse = ligne.match(/<([^>]+)>/)?.[1];
+          if (refuserA.includes(adresse)) repondre('550 5.1.1 Mailbox unavailable');
+          else { enveloppe.push(adresse); repondre('250 Ok'); }
+        } else if (commande === 'DATA') { donnees = ''; repondre('354 End data with <CR><LF>.<CR><LF>'); }
         else if (commande === 'QUIT') { repondre('221 Bye'); socket.end(); }
         else repondre('250 Ok');
       }
     });
   });
   await new Promise((ok) => serveur.listen(0, '127.0.0.1', ok));
-  return { port: serveur.address().port, recus, fermer: () => new Promise((ok) => serveur.close(ok)) };
+  return { port: serveur.address().port, recus, enveloppe, fermer: () => new Promise((ok) => serveur.close(ok)) };
 }
 
 const smtp = (port, autres = {}) => ({
@@ -62,6 +70,34 @@ test('SMTP : message envoyé avec sa pièce jointe PDF', async () => {
     assert.equal(s.recus.length, 1);
     assert.match(s.recus[0], /^To: camille@example\.org$/m);
     assert.match(s.recus[0], /filename=Autorisation\.pdf/);
+  } finally {
+    await s.fermer();
+  }
+});
+
+test('SMTP : la boîte du RTPA en copie (Cc) du même message', async () => {
+  const s = await serveurSmtp();
+  try {
+    const m = creerMessagerie(smtp(s.port), { production: true, journal: silencieux });
+    await m.envoyer({ a: 'camille@example.org', cc: 'rtpa@example.org', sujet: 'Votre autorisation', texte: 'Bonjour' });
+    assert.equal(s.recus.length, 1, 'un seul message');
+    assert.deepEqual(s.enveloppe, ['camille@example.org', 'rtpa@example.org']);
+    assert.match(s.recus[0], /^To: camille@example\.org$/m);
+    assert.match(s.recus[0], /^Cc: rtpa@example\.org$/m);
+  } finally {
+    await s.fermer();
+  }
+});
+
+test('SMTP : copie refusée, le message au bénévole reste envoyé ; bénévole refusé, échec définitif', async () => {
+  const s = await serveurSmtp({ refuserA: ['rtpa@example.org'] });
+  try {
+    const m = creerMessagerie(smtp(s.port), { production: true, journal: silencieux });
+    assert.ok((await m.envoyer({ a: 'camille@example.org', cc: 'rtpa@example.org', sujet: 's', texte: 't' })).id);
+    assert.deepEqual(s.enveloppe, ['camille@example.org']);
+    const erreur = await m.envoyer({ a: 'rtpa@example.org', cc: 'camille@example.org', sujet: 's', texte: 't' }).catch((e) => e);
+    assert.equal(erreur.code, 'EENVELOPE');
+    assert.equal(erreur.permanent, true);
   } finally {
     await s.fermer();
   }

@@ -14,8 +14,9 @@ Les bénévoles remplissent et signent en ligne leur **Charte du conducteur / Au
    charte et signe à l'écran. Pour le **VPSP**, il doit joindre son **autorisation préfectorale** (PDF, JPEG
    ou PNG, 5 Mo au plus), sans quoi la demande est refusée. Il reçoit une **référence** (`AC-2026-0001`) et
    peut télécharger son exemplaire.
-2. **Un e-mail automatique** part vers la boîte du RTPA (`RTPA_EMAIL`) avec la seule référence :
-   aucun lien, la messagerie de la Croix-Rouge les bloque. Le bénévole reçoit un accusé de réception.
+2. **Un e-mail automatique** d'accusé de réception part au bénévole, avec la boîte du RTPA (`RTPA_EMAIL`)
+   en copie : un seul message, avec la seule référence et aucun lien (la messagerie de la Croix-Rouge les bloque).
+   Chaque e-mail au bénévole met de même la boîte du RTPA en copie, sauf le refus.
 3. **Le RTPA** se connecte à l'espace gestion avec son compte Gestion des DPS, ouvre la demande, vérifie
    l'autorisation préfectorale affichée dans la fiche (demande de VPSP), ajuste la sélection de véhicules
    (cocher ou décocher), signe ou refuse (avec un motif). L'autorisation préfectorale n'est jamais envoyée
@@ -61,7 +62,7 @@ retenté automatiquement 5, 10, 20 puis 40 minutes plus tard (sauf refus défini
 identifiants, expéditeur ou destinataire refusés). Chaque échec est aussi écrit dans les journaux du conteneur.
 
 - **La fiche d'une demande** montre ses e-mails (envoyé, nouvel essai prévu, non envoyé et pourquoi) et un
-  bouton **Renvoyer les e-mails**, qui envoie aussitôt ceux de son état actuel : accusé et avis au RTPA pour
+  bouton **Renvoyer les e-mails**, qui envoie aussitôt ceux de son état actuel : accusé de réception (copie au RTPA) pour
   une demande en attente, autorisation signée (PDF joint) au bénévole avec copie au RTPA, refus, annulation.
   Un renvoi réussi remplace les messages qui n'étaient pas partis (`emails.renvoyes` au journal).
 - **La page Paramètres** montre le serveur utilisé (sans le mot de passe), le dernier envoi et les derniers

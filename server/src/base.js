@@ -64,6 +64,7 @@ const SCHEMA = `
     cree_le        TEXT NOT NULL,
     demande_par    TEXT,                   -- compte qui a forcé l'envoi ; NULL pour un envoi automatique
     destinataire   TEXT NOT NULL,
+    copie          TEXT,                   -- adresse en copie (Cc) : la boîte du RTPA
     sujet          TEXT NOT NULL,
     texte          TEXT NOT NULL,
     piece_jointe   TEXT,                   -- nom du PDF signé de la demande, joint au moment de l'envoi
@@ -115,6 +116,8 @@ export function ouvrirBase(fichier) {
     db.exec('PRAGMA foreign_keys = ON');
     db.exec(SCHEMA); // index de la table recréée
   }
+  const colonnesEnvois = new Set(db.prepare('PRAGMA table_info(envois)').all().map((c) => c.name));
+  if (!colonnesEnvois.has('copie')) db.exec('ALTER TABLE envois ADD COLUMN copie TEXT');
   return db;
 }
 

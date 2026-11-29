@@ -141,27 +141,15 @@ export function creerServiceDemandes({ db, config, parametres, envois, genererPd
   const messages = (d, { modification = false } = {}) => {
     const signataire = (rtpa) => [rtpa.nom, `${config.structure.fonction} – ${config.structure.structure}`];
     const nomComplet = `${d.prenom} ${d.nom}`;
+    // La boîte du RTPA est en copie (Cc) de l'e-mail au bénévole : un seul message, pas deux.
     const boite = parametres.emailRtpa();
+    const copie = boite && boite.toLowerCase() !== d.email?.toLowerCase() ? boite : null;
     switch (d.statut) {
       case 'en_attente':
         return [
           {
-            a: boite,
-            sujet: `Nouvelle demande d'autorisation de conduite ${d.reference}`,
-            texte: [
-              'Bonjour,',
-              '',
-              `Une nouvelle demande d'autorisation de conduite a été déposée par ${nomComplet}.`,
-              '',
-              `Référence : ${d.reference}`,
-              '',
-              "Elle est à traiter dans l'espace gestion du générateur d'autorisation de conduite.",
-              '',
-              'Message automatique, merci de ne pas y répondre.',
-            ].join('\n'),
-          },
-          {
             a: d.email,
+            cc: copie,
             sujet: `Votre demande d'autorisation de conduite ${d.reference}`,
             texte: [
               `Bonjour ${d.prenom},`,
@@ -169,6 +157,7 @@ export function creerServiceDemandes({ db, config, parametres, envois, genererPd
               "Votre demande d'autorisation de conduite a bien été transmise au référent territorial du parc automobile (RTPA).",
               '',
               `Référence : ${d.reference}`,
+              `Demandeur : ${nomComplet}`,
               '',
               'Vous recevrez le document signé par e-mail dès son traitement.',
               '',
@@ -183,6 +172,7 @@ export function creerServiceDemandes({ db, config, parametres, envois, genererPd
           return [
             {
               a: d.email,
+              cc: copie,
               sujet: `Votre autorisation de conduite ${d.annee} (${d.reference})`,
               texte: [
                 `Bonjour ${d.prenom},`,
@@ -196,17 +186,12 @@ export function creerServiceDemandes({ db, config, parametres, envois, genererPd
               ].join('\n'),
               pieceJointe,
             },
-            {
-              a: boite,
-              sujet: `Autorisation de conduite renouvelée ${d.reference}`,
-              texte: `Autorisation ${d.reference} de ${nomComplet}, renouvellement pour ${d.annee} de ${d.renouvellementDe}, signée par ${d.rtpa.nom} (${autorises}).\n\nCopie automatique.`,
-              pieceJointe,
-            },
           ];
         }
         return [
           {
             a: d.email,
+            cc: copie,
             sujet: modification
               ? `Votre autorisation de conduite ${d.reference} (nouvelle version)`
               : `Votre autorisation de conduite ${d.reference}`,
@@ -222,15 +207,6 @@ export function creerServiceDemandes({ db, config, parametres, envois, genererPd
               '',
               ...signataire(d.rtpa),
             ].join('\n'),
-            pieceJointe,
-          },
-          // Copie pour l'archivage de la boîte du RTPA.
-          {
-            a: boite,
-            sujet: modification
-              ? `Autorisation de conduite modifiée ${d.reference}`
-              : `Autorisation de conduite signée ${d.reference}`,
-            texte: `Autorisation ${d.reference} de ${nomComplet}, ${modification ? 'modifiée' : 'signée'} par ${d.rtpa.nom} (${autorises}).\n\nCopie automatique.`,
             pieceJointe,
           },
         ];
@@ -256,6 +232,7 @@ export function creerServiceDemandes({ db, config, parametres, envois, genererPd
         return [
           {
             a: d.email,
+            cc: copie,
             sujet: `Annulation de votre autorisation de conduite ${d.reference}`,
             texte: [
               `Bonjour ${d.prenom},`,
@@ -267,11 +244,6 @@ export function creerServiceDemandes({ db, config, parametres, envois, genererPd
               '',
               ...signataire(d.annulation.rtpa),
             ].join('\n'),
-          },
-          {
-            a: boite,
-            sujet: `Autorisation de conduite annulée ${d.reference}`,
-            texte: `Autorisation ${d.reference} de ${nomComplet}, annulée par ${d.annulation.rtpa.nom}.\nMotif : ${d.annulation.motif}\n\nCopie automatique.`,
           },
         ];
       default:
@@ -493,7 +465,7 @@ export function creerServiceDemandes({ db, config, parametres, envois, genererPd
 
     /** Destinataires d'un renvoi depuis la fiche, affichés avant de confirmer. */
     destinatairesEmails(d) {
-      return [...new Set(messages(d).map((m) => m.a))];
+      return [...new Set(messages(d).flatMap((m) => [m.a, m.cc].filter(Boolean)))];
     },
 
     /** Une demande refusée repasse en attente : le RTPA pourra la signer (ou la refuser à nouveau). */

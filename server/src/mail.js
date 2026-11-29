@@ -53,17 +53,18 @@ export function creerMessagerie(smtp, { production, journal = console } = {}) {
       ? { serveur: `${smtp.host}:${smtp.port}`, chiffrement: secure ? 'TLS' : 'STARTTLS', utilisateur: smtp.user ?? null, expediteur: smtp.expediteur }
       : null,
 
-    async envoyer({ a, sujet, texte, pieceJointe }) {
+    async envoyer({ a, cc, sujet, texte, pieceJointe }) {
       if (!transport) {
         if (production) {
           throw new ErreurEnvoi("Serveur d'envoi non configuré (SMTP_HOST vide dans infra/.env)", { code: 'ENOCONFIG' });
         }
-        journal.warn(`[SMTP absent] À ${a} : ${sujet}\n${texte}`);
+        journal.warn(`[SMTP absent] À ${a}${cc ? ` (copie ${cc})` : ''} : ${sujet}\n${texte}`);
         return { simule: true };
       }
       const info = await transport.sendMail({
         from: smtp.expediteur,
         to: a,
+        cc: cc || undefined,
         subject: sujet,
         text: texte,
         attachments: pieceJointe
@@ -71,9 +72,12 @@ export function creerMessagerie(smtp, { production, journal = console } = {}) {
           : undefined,
       });
       // Destinataire refusé sans erreur levée (serveur qui accepte d'autres destinataires du même message).
-      if (info.rejected?.length) {
+      // Seule la copie refusée : le bénévole a reçu l'e-mail, l'envoi reste réussi.
+      const refuses = (info.rejected ?? []).map((x) => String(x.address ?? x).toLowerCase());
+      if (refuses.includes(String(a).toLowerCase())) {
         throw new ErreurEnvoi(`Destinataire refusé par le serveur : ${info.response ?? ''}`.trim(), { code: 'EENVELOPE', permanent: true });
       }
+      if (refuses.length) journal.warn(`Copie refusée par le serveur pour « ${sujet} » : ${refuses.join(', ')}`);
       return { id: info.messageId };
     },
   };

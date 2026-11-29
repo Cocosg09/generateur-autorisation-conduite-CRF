@@ -8,7 +8,7 @@ const DELAI_MS = 5 * 60_000;
 // « Relancer les envois en échec » ne reprend que les messages récents.
 const FENETRE_RELANCE_MS = 30 * 86_400_000;
 
-const COLONNES = `id, reference, cree_le AS creeLe, demande_par AS demandePar, destinataire, sujet,
+const COLONNES = `id, reference, cree_le AS creeLe, demande_par AS demandePar, destinataire, copie, sujet,
   piece_jointe AS pieceJointe, statut, tentatives, essai_le AS essaiLe, prochain_essai AS prochainEssai,
   envoye_le AS envoyeLe, erreur`;
 
@@ -29,7 +29,7 @@ export function creerEnvois({ db, messagerie, maintenant = () => new Date(), jou
         if (!pdf) throw Object.assign(new Error('Document signé introuvable'), { permanent: true });
         pieceJointe = { nom: l.piece_jointe, contenu: pdf };
       }
-      await messagerie.envoyer({ a: l.destinataire, sujet: l.sujet, texte: l.texte, pieceJointe });
+      await messagerie.envoyer({ a: l.destinataire, cc: l.copie ?? undefined, sujet: l.sujet, texte: l.texte, pieceJointe });
       db.prepare(
         `UPDATE envois SET statut = 'envoye', tentatives = ?, essai_le = ?, envoye_le = ?, prochain_essai = NULL, erreur = NULL
          WHERE id = ?`,
@@ -55,18 +55,18 @@ export function creerEnvois({ db, messagerie, maintenant = () => new Date(), jou
     /** Enregistre puis envoie aussitôt ; rend l'état de chaque message (jamais d'exception). */
     async envoyer(messages, { reference = null, par = null } = {}) {
       const inserer = db.prepare(
-        `INSERT INTO envois (reference, cree_le, demande_par, destinataire, sujet, texte, piece_jointe, statut, prochain_essai)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'a_envoyer', ?)`,
+        `INSERT INTO envois (reference, cree_le, demande_par, destinataire, copie, sujet, texte, piece_jointe, statut, prochain_essai)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'a_envoyer', ?)`,
       );
       const date = maintenant().toISOString();
       // Un message non parti n'est plus retenté quand un plus récent de la même demande part au même destinataire.
       const remplacer = db.prepare(
         `UPDATE envois SET statut = 'remplace', prochain_essai = NULL
-         WHERE reference = ? AND destinataire = ? AND statut IN ('a_envoyer', 'echec')`,
+         WHERE reference = ? AND destinataire IN (?, ?) AND statut IN ('a_envoyer', 'echec')`,
       );
-      if (reference) for (const m of messages) remplacer.run(reference, m.a);
+      if (reference) for (const m of messages) remplacer.run(reference, m.a, m.cc ?? m.a);
       const ids = messages.map((m) => Number(
-        inserer.run(reference, date, par, m.a, m.sujet, m.texte, m.pieceJointe ?? null, date).lastInsertRowid,
+        inserer.run(reference, date, par, m.a, m.cc ?? null, m.sujet, m.texte, m.pieceJointe ?? null, date).lastInsertRowid,
       ));
       await Promise.all(ids.map(envoyerUn));
       return ids.map(lireEnvoi);

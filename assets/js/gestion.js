@@ -442,7 +442,7 @@ async function ouvrirDemande(reference, { garderPosition = false } = {}) {
 }
 
 const CONTENU_EMAILS = {
-  en_attente: "l'accusé de réception au bénévole et l'avis de nouvelle demande à la boîte du RTPA",
+  en_attente: "l'accusé de réception au bénévole, avec une copie à la boîte du RTPA",
   signee: "l'autorisation signée (PDF joint) au bénévole, avec une copie à la boîte du RTPA",
   refusee: 'le refus et son motif au bénévole',
   annulee: "l'annulation et son motif au bénévole, avec une copie à la boîte du RTPA",
@@ -453,7 +453,7 @@ function ligneEnvoi(e, { avecReference = false } = {}) {
   const li = element('li');
   const bloc = element('span', { className: 'envoi' });
   const sujet = element('strong', { textContent: e.sujet });
-  const destinataire = element('span', { className: 'aide destinataire', textContent: `À ${e.destinataire}` });
+  const destinataire = element('span', { className: 'aide destinataire', textContent: `À ${e.destinataire}${e.copie ? `, copie à ${e.copie}` : ''}` });
   if (avecReference && e.reference) {
     destinataire.append(' · ', element('a', { className: 'lien', href: `#/${e.reference}`, textContent: e.reference }));
   }

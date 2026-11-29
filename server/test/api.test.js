@@ -92,11 +92,14 @@ test('dépôt : référence, e-mails sans lien ni n° de permis', async () => {
   assert.match(reference, /^AC-\d{4}-0001$/);
   assert.equal((await (await poster('/api/demandes', DEMANDE)).json()).reference.slice(-4), '0002');
 
-  const auRtpa = envoyes.find((m) => m.a === 'boite-rtpa@example.org');
-  assert.ok(auRtpa.texte.includes(reference));
-  assert.doesNotMatch(auRtpa.texte, /https?:|www\.|\.fr\b/);
-  assert.doesNotMatch(auRtpa.texte, /123456789012/);
-  assert.ok(envoyes.some((m) => m.a === 'camille@example.org' && m.texte.includes(reference)));
+  // Un seul e-mail par dépôt : au bénévole, la boîte du RTPA en copie.
+  assert.equal(envoyes.length, 2, 'un e-mail par dépôt');
+  const [accuse] = envoyes;
+  assert.equal(accuse.a, 'camille@example.org');
+  assert.equal(accuse.cc, 'boite-rtpa@example.org');
+  assert.ok(accuse.texte.includes(reference) && accuse.texte.includes('Demandeur : Camille Exemple'));
+  assert.doesNotMatch(accuse.texte, /https?:|www\.|\.fr\b/);
+  assert.doesNotMatch(accuse.texte, /123456789012/);
 });
 
 test('dépôt : données invalides refusées', async () => {
@@ -265,9 +268,9 @@ test('connexion puis signature : PDF envoyé au bénévole et à la boîte RTPA'
   envoyes = [];
   const signe = await poster(`/api/gestion/demandes/${reference}/signer`, { vehicules: ['VL'], signature: SIGNATURE }, avecSession);
   assert.equal(signe.status, 200);
-  assert.equal(envoyes.length, 2);
-  for (const m of envoyes) assert.equal(new TextDecoder().decode(m.pieceJointe.contenu.slice(0, 5)), '%PDF-');
-  assert.ok(envoyes.some((m) => m.a === 'camille@example.org'));
+  assert.equal(envoyes.length, 1);
+  assert.equal(new TextDecoder().decode(envoyes[0].pieceJointe.contenu.slice(0, 5)), '%PDF-');
+  assert.deepEqual([envoyes[0].a, envoyes[0].cc], ['camille@example.org', 'boite-rtpa@example.org']);
 
   const pdf = await fetch(`${base}/api/gestion/demandes/${reference}/pdf`, { headers: avecSession });
   assert.equal(pdf.headers.get('content-type'), 'application/pdf');
@@ -300,8 +303,9 @@ test('le RTPA modifie les véhicules d\'une autorisation signée : nouveau PDF r
   assert.deepEqual(detail.demande.vehiculesAutorises, ['VL', 'VPSP', 'REM']);
   assert.deepEqual(detail.demande.vehicules, ['VL', 'VPSP'], 'la demande du bénévole est conservée');
 
-  assert.equal(envoyes.length, 2);
-  const auBenevole = envoyes.find((m) => m.a === 'camille@example.org');
+  assert.equal(envoyes.length, 1);
+  const [auBenevole] = envoyes;
+  assert.deepEqual([auBenevole.a, auBenevole.cc], ['camille@example.org', 'boite-rtpa@example.org']);
   assert.match(auBenevole.sujet, /nouvelle version/);
   assert.ok(auBenevole.texte.includes('VL, VPSP, REM'));
   const apres = Buffer.from(await (await fetch(`${base}/api/gestion/demandes/${reference}/pdf`, { headers: avecSession })).arrayBuffer());
@@ -328,12 +332,12 @@ test('le RTPA annule une autorisation signée : e-mail au bénévole, plus valab
   const annulee = await annuler({ motif: 'Permis suspendu' });
   assert.equal(annulee.status, 200);
   assert.deepEqual(await annulee.json(), { reference, statut: 'annulee' });
-  assert.equal(envoyes.length, 2);
-  const auBenevole = envoyes.find((m) => m.a === 'camille@example.org');
+  assert.equal(envoyes.length, 1);
+  const [auBenevole] = envoyes;
+  assert.deepEqual([auBenevole.a, auBenevole.cc], ['camille@example.org', 'boite-rtpa@example.org']);
   assert.match(auBenevole.sujet, /Annulation/);
   assert.ok(auBenevole.texte.includes('Permis suspendu') && auBenevole.texte.includes(reference));
-  assert.ok(envoyes.some((m) => m.a === 'boite-rtpa@example.org' && m.texte.includes('Permis suspendu')));
-  assert.ok(envoyes.every((m) => !m.pieceJointe));
+  assert.ok(!auBenevole.pieceJointe);
 
   // La fiche garde la signature d'origine et dit qui a annulé, quand et pourquoi.
   const { demande } = await (await fetch(`${base}/api/gestion/demandes/${reference}`, { headers: avecSession })).json();
@@ -396,11 +400,12 @@ test('renouvellement par le RTPA pour l\'année suivante : nouvelle autorisation
   assert.equal(Buffer.from(await pdf.arrayBuffer()).subarray(0, 5).toString(), '%PDF-');
 
   // Envoi au bénévole, copie au RTPA, PDF joint.
-  assert.equal(envoyes.length, 2);
-  const auBenevole = envoyes.find((m) => m.a === 'camille@example.org');
+  assert.equal(envoyes.length, 1);
+  const [auBenevole] = envoyes;
+  assert.deepEqual([auBenevole.a, auBenevole.cc], ['camille@example.org', 'boite-rtpa@example.org']);
   assert.equal(auBenevole.sujet, `Votre autorisation de conduite ${annee + 1} (${nouvelle})`);
   assert.ok(auBenevole.texte.includes(reference) && auBenevole.texte.includes('VL, VPSP'));
-  for (const m of envoyes) assert.equal(m.pieceJointe.nom, `Autorisation_conduite_${nouvelle}_EXEMPLE_Camille.pdf`);
+  assert.equal(auBenevole.pieceJointe.nom, `Autorisation_conduite_${nouvelle}_EXEMPLE_Camille.pdf`);
 
   // L'autorisation renouvelée reste signée et ne se renouvelle qu'une fois ; le renouvellement vaut
   // déjà pour l'an prochain, il ne se renouvelle pas encore.
@@ -546,7 +551,7 @@ test('paramètres : boîte du RTPA modifiable, utilisée pour les avis', async (
   assert.equal((await r.json()).emailRtpa, 'nouvelle-boite@example.org');
   envoyes = [];
   await poster('/api/demandes', DEMANDE);
-  assert.ok(envoyes.some((m) => m.a === 'nouvelle-boite@example.org'));
+  assert.ok(envoyes.some((m) => m.cc === 'nouvelle-boite@example.org'));
   assert.equal((await envoyer('PUT', '/api/gestion/parametres/email-rtpa', { email: 'x' }, cookie)).status, 400);
 });
 
@@ -653,7 +658,8 @@ test('e-mails : un échec ne bloque pas le dépôt, il est gardé, visible et re
   const { cookie } = await seConnecter();
   const avecSession = { Cookie: cookie };
   let fiche = await (await fetch(`${base}/api/gestion/demandes/${reference}`, { headers: avecSession })).json();
-  assert.equal(fiche.emails.envois.length, 2);
+  assert.equal(fiche.emails.envois.length, 1);
+  assert.equal(fiche.emails.envois[0].copie, 'boite-rtpa@example.org');
   for (const e of fiche.emails.envois) {
     assert.equal(e.statut, 'a_envoyer');
     assert.equal(e.tentatives, 1);
@@ -663,7 +669,7 @@ test('e-mails : un échec ne bloque pas le dépôt, il est gardé, visible et re
   assert.deepEqual(fiche.emails.destinataires.sort(), ['boite-rtpa@example.org', 'camille@example.org']);
 
   let etat = await (await fetch(`${base}/api/gestion/parametres`, { headers: avecSession })).json();
-  assert.equal(etat.emails.aEnvoyer, 2);
+  assert.equal(etat.emails.aEnvoyer, 1);
   assert.equal(etat.emails.serveur.serveur, 'smtp.example.org:587');
   assert.doesNotMatch(JSON.stringify(etat.emails), /pass/i);
 
@@ -672,8 +678,9 @@ test('e-mails : un échec ne bloque pas le dépôt, il est gardé, visible et re
   db.prepare("UPDATE envois SET prochain_essai = '2000-01-01T00:00:00.000Z'").run();
   // (même minuterie que index.js, appelée ici directement)
   const { creerEnvois } = await import('../src/envois.js');
-  assert.equal(await creerEnvois({ db, messagerie: { envoyer: async (m) => { envoyes.push(m); } } }).relancer(), 2);
-  assert.equal(envoyes.length, 2);
+  assert.equal(await creerEnvois({ db, messagerie: { envoyer: async (m) => { envoyes.push(m); } } }).relancer(), 1);
+  assert.equal(envoyes.length, 1);
+  assert.equal(envoyes[0].cc, 'boite-rtpa@example.org', 'la copie est gardée pour le nouvel essai');
   fiche = await (await fetch(`${base}/api/gestion/demandes/${reference}`, { headers: avecSession })).json();
   assert.ok(fiche.emails.envois.every((e) => e.statut === 'envoye' && e.tentatives === 2 && !e.erreur));
 });
@@ -683,15 +690,15 @@ test('e-mails : refus définitif du serveur (5xx), puis relance par le RTPA', as
   const { reference } = await (await poster('/api/demandes', DEMANDE)).json();
   const { cookie } = await seConnecter();
   let etat = await (await fetch(`${base}/api/gestion/parametres`, { headers: { Cookie: cookie } })).json();
-  assert.equal(etat.emails.echecs, 2);
+  assert.equal(etat.emails.echecs, 1);
   assert.match(etat.emails.derniersEchecs[0].erreur, /^EAUTH 535 : 535 5\.7\.8 Authentication failed$/);
   assert.equal(etat.emails.derniersEchecs[0].prochainEssai, null);
 
   panne = null;
   etat = await (await envoyer('POST', '/api/gestion/parametres/emails-relance', null, cookie)).json();
-  assert.equal(etat.relances, 2);
+  assert.equal(etat.relances, 1);
   assert.equal(etat.emails.echecs, 0);
-  assert.equal(envoyes.length, 2);
+  assert.equal(envoyes.length, 1);
   assert.ok(envoyes.every((m) => m.texte.includes(reference)));
 });
 
@@ -704,19 +711,19 @@ test('e-mails : le RTPA force le renvoi depuis la fiche, selon son état', async
   let r = await envoyer('POST', `/api/gestion/demandes/${reference}/emails`, null, cookie);
   assert.equal(r.status, 200);
   let corps = await r.json();
-  assert.deepEqual(corps.envois.map((e) => [e.destinataire, e.statut, e.demandePar]), [
-    ['boite-rtpa@example.org', 'envoye', 'rtpa@example.org'],
-    ['camille@example.org', 'envoye', 'rtpa@example.org'],
+  assert.deepEqual(corps.envois.map((e) => [e.destinataire, e.copie, e.statut, e.demandePar]), [
+    ['camille@example.org', 'boite-rtpa@example.org', 'envoye', 'rtpa@example.org'],
   ]);
-  // Les accusés du dépôt, déjà partis, restent ; un nouvel envoi ne remplace que ce qui n'est pas parti.
-  assert.deepEqual(corps.historique.map((e) => e.statut), ['envoye', 'envoye', 'envoye', 'envoye']);
+  // L'accusé du dépôt, déjà parti, reste ; un nouvel envoi ne remplace que ce qui n'est pas parti.
+  assert.deepEqual(corps.historique.map((e) => e.statut), ['envoye', 'envoye']);
 
   // Autorisation signée : le PDF signé est rejoint, au bénévole et à la boîte du RTPA.
   await poster(`/api/gestion/demandes/${reference}/signer`, { vehicules: ['VL'], signature: SIGNATURE }, avecSession);
   envoyes = [];
   corps = await (await envoyer('POST', `/api/gestion/demandes/${reference}/emails`, null, cookie)).json();
-  assert.equal(envoyes.length, 2);
+  assert.equal(envoyes.length, 1);
   for (const m of envoyes) {
+    assert.equal(m.cc, 'boite-rtpa@example.org');
     assert.equal(m.pieceJointe.nom, `Autorisation_conduite_${reference}_EXEMPLE_Camille.pdf`);
     assert.equal(new TextDecoder().decode(m.pieceJointe.contenu.slice(0, 5)), '%PDF-');
   }
@@ -729,7 +736,7 @@ test('e-mails : le RTPA force le renvoi depuis la fiche, selon son état', async
   // Renvoi réussi ensuite : les messages en échec sont remplacés, plus retentés ni comptés.
   panne = null;
   corps = await (await envoyer('POST', `/api/gestion/demandes/${reference}/emails`, null, cookie)).json();
-  assert.deepEqual(corps.historique.slice(0, 4).map((e) => e.statut), ['envoye', 'envoye', 'remplace', 'remplace']);
+  assert.deepEqual(corps.historique.slice(0, 2).map((e) => e.statut), ['envoye', 'remplace']);
   const etat = await (await fetch(`${base}/api/gestion/parametres`, { headers: avecSession })).json();
   assert.equal(etat.emails.aEnvoyer + etat.emails.echecs, 0);
 
