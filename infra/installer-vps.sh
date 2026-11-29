@@ -48,7 +48,7 @@ if [ ! -f "$ENVF" ]; then
     echo "RTPA_STRUCTURE=DT DE L'ARIEGE"
     echo "RTPA_EMAIL=rtpa.dt09@croix-rouge.fr"
     grep -E '^SMTP_(HOST|PORT|SECURE|USER|PASS)=' /opt/stock-secours/infra/.env
-    echo 'SMTP_FROM="Autorisation de conduite <no-reply@croix-rouge-ariege.fr>"'
+    echo 'SMTP_FROM="Autorisation de conduite <no-reply@corentinsg.ovh>"'
     echo "RETENTION_JOURS=400"
   } > "$ENVF"
   cp -p "$G" "$G.bak-$(date +%Y%m%d-%H%M%S)"
