@@ -138,9 +138,9 @@ test('dépôt Drive : pièces de chaque autorisation signée déposées une fois
   const { creeLe } = (await (await appel('GET', `/gestion/demandes/${reference}`)).json()).demande;
   const [signee, prefectorale, autre] = lot.documents;
   assert.deepEqual(lot.documents, [
-    { reference, piece: 'autorisation', version: signee.version, nom: `Autorisation_conduite_${reference}_EXEMPLE_Camille.pdf`, sousDossier: 'EXEMPLE Camille', fichierPrecedent: null },
-    { reference, piece: 'prefectorale', version: creeLe, nom: `Autorisation_prefectorale_${reference}_EXEMPLE_Camille.pdf`, sousDossier: 'EXEMPLE Camille', fichierPrecedent: null },
-    { reference: sansVpsp, piece: 'autorisation', version: autre.version, nom: `Autorisation_conduite_${sansVpsp}_EXEMPLE_Camille.pdf`, sousDossier: 'EXEMPLE Camille', fichierPrecedent: null },
+    { reference, piece: 'autorisation', version: signee.version, annee: reference.slice(3, 7), nom: `Autorisation_conduite_${reference}_EXEMPLE_Camille.pdf`, sousDossier: 'EXEMPLE Camille', fichierPrecedent: null },
+    { reference, piece: 'prefectorale', version: creeLe, annee: reference.slice(3, 7), nom: `Autorisation_prefectorale_${reference}_EXEMPLE_Camille.pdf`, sousDossier: 'EXEMPLE Camille', fichierPrecedent: null },
+    { reference: sansVpsp, piece: 'autorisation', version: autre.version, annee: reference.slice(3, 7), nom: `Autorisation_conduite_${sansVpsp}_EXEMPLE_Camille.pdf`, sousDossier: 'EXEMPLE Camille', fichierPrecedent: null },
   ]);
   assert.ok(!Number.isNaN(Date.parse(signee.version)));
 
@@ -242,7 +242,7 @@ test('dépôt Drive : tout redéposer après des suppressions à la main, sauf l
   assert.equal(etat.drive.enAttente, 2);
   const lot = await (await drive('GET', '/documents')).json();
   assert.deepEqual(lot.documents.map((d) => [d.reference, d.piece, d.fichierPrecedent]), [
-    [reference, 'autorisation', null], [reference, 'prefectorale', null],
+    [reference, 'autorisation', 'fichier-drive-0001'], [reference, 'prefectorale', 'fichier-drive-0002'],
   ]);
   // Le fichier de l'autorisation annulée part toujours à la corbeille.
   assert.deepEqual(lot.aRetirer.map((d) => d.reference), [annulee]);
@@ -283,26 +283,7 @@ function executerScript({ documents, aRetirer = [], dossier = DOSSIER, pdf = () 
     DriveApp: {
       getFolderById(id) {
         assert.equal(id, DOSSIER);
-        // Le dossier « DUPONT Alex » existe déjà ; les autres sont créés par le script.
-        const sousDossiers = new Map([['DUPONT Alex', dossierDrive('DUPONT Alex')]]);
-        const iterateur = (elements) => ({ hasNext: () => elements.length > 0, next: () => elements.shift() });
-        return {
-          getFoldersByName: (nom) => iterateur(sousDossiers.has(nom) ? [sousDossiers.get(nom)] : []),
-          createFolder: (nom) => {
-            dossiersCrees.push(nom);
-            sousDossiers.set(nom, dossierDrive(nom));
-            return sousDossiers.get(nom);
-          },
-        };
-        function dossierDrive(nomDossier) {
-          return {
-            getFilesByName: (nom) => iterateur(nom.includes('0001') ? [{ getId: () => 'homonyme-0001' }] : []),
-            createFile: (blob) => {
-              crees.push(`${nomDossier}/${blob.nom}`);
-              return { getId: () => `nouveau-${crees.length}` };
-            },
-          };
-        }
+        return racine;
       },
       getFileById: (id) => ({
         setTrashed() {
@@ -319,23 +300,45 @@ function executerScript({ documents, aRetirer = [], dossier = DOSSIER, pdf = () 
       }),
     },
   };
+  // Le dossier « 2026/DUPONT Alex » existe déjà ; les autres sont créés par le script.
+  const iterateur = (elements) => ({ hasNext: () => elements.length > 0, next: () => elements.shift() });
+  function dossierDrive(chemin, existants = []) {
+    const sousDossiers = new Map(existants.map((d) => [d.nom, d]));
+    return {
+      nom: chemin.split('/').at(-1),
+      getFoldersByName: (nom) => iterateur(sousDossiers.has(nom) ? [sousDossiers.get(nom)] : []),
+      createFolder: (nom) => {
+        const cree = dossierDrive(chemin ? `${chemin}/${nom}` : nom);
+        dossiersCrees.push(chemin ? `${chemin}/${nom}` : nom);
+        sousDossiers.set(nom, cree);
+        return cree;
+      },
+      getFilesByName: (nom) => iterateur(nom.includes('0001') ? [{ getId: () => 'homonyme-0001' }] : []),
+      createFile: (blob) => {
+        crees.push(`${chemin}/${blob.nom}`);
+        return { getId: () => `nouveau-${crees.length}` };
+      },
+    };
+  }
+  const racine = dossierDrive('', [dossierDrive('2026', [dossierDrive('2026/DUPONT Alex')])]);
   const contexte = vm.createContext(services);
   vm.runInContext(code, contexte);
   return { contexte, appels, crees, dossiersCrees, corbeille, declencheurs, bilan: () => appels.at(-1).corps };
 }
 
-const DOC = (numero, precedent = null, sousDossier = 'DUPONT Alex') => ({
-  reference: `AC-2026-${numero}`,
+const DOC = (numero, precedent = null, sousDossier = 'DUPONT Alex', annee = '2026') => ({
+  reference: `AC-${annee}-${numero}`,
+  annee,
   piece: 'autorisation',
   version: '2026-11-01T10:00:00.000Z',
-  nom: `Autorisation_conduite_AC-2026-${numero}_X_Y.pdf`,
+  nom: `Autorisation_conduite_AC-${annee}-${numero}_X_Y.pdf`,
   sousDossier,
   fichierPrecedent: precedent,
 });
 
 test('script Apps Script : installation, dépôt, remplacement des anciennes versions, bilan', () => {
   const s = executerScript({
-    documents: [DOC('0001', 'ancien-0001'), DOC('0002', 'interdit', 'MARTIN Lou'), DOC('0003')],
+    documents: [DOC('0001', 'ancien-0001'), DOC('0002', 'interdit', 'MARTIN Lou'), DOC('0003'), DOC('0005', null, 'DUPONT Alex', '2027')],
     pdf: (chemin) => (chemin.includes('0003') ? 409 : 200),
   });
   s.contexte.installer();
@@ -343,19 +346,23 @@ test('script Apps Script : installation, dépôt, remplacement des anciennes ver
   // Un seul déclencheur « deposer », tous les quarts d'heure ; les autres sont laissés.
   assert.deepEqual(s.declencheurs.map((d) => [d.fonction, d.minutes]), [['autre', undefined], ['deposer', 15]]);
   assert.ok(s.appels.every((a) => a.options.headers.Authorization === 'Bearer cle-test'));
-  // Chaque pièce dans le dossier de son bénévole, créé s'il n'existe pas encore.
-  assert.deepEqual(s.crees, [`DUPONT Alex/${DOC('0001').nom}`, `MARTIN Lou/${DOC('0002').nom}`]);
-  assert.deepEqual(s.dossiersCrees, ['MARTIN Lou']);
+  // Chaque pièce dans le dossier de son année puis de son bénévole, créés s'ils n'existent pas encore.
+  assert.deepEqual(s.crees, [
+    `2026/DUPONT Alex/${DOC('0001').nom}`, `2026/MARTIN Lou/${DOC('0002').nom}`,
+    `2027/DUPONT Alex/${DOC('0005', null, 'DUPONT Alex', '2027').nom}`,
+  ]);
+  assert.deepEqual(s.dossiersCrees, ['2026/MARTIN Lou', '2027', '2027/DUPONT Alex']);
   const depots = s.appels.filter((a) => a.chemin.endsWith('/depot'));
   assert.deepEqual(depots.map((a) => [a.chemin, a.corps]), [
     ['/documents/AC-2026-0001/autorisation/depot', { version: DOC('0001').version, fichier: 'nouveau-1' }],
     ['/documents/AC-2026-0002/autorisation/depot', { version: DOC('0002').version, fichier: 'nouveau-2' }],
+    ['/documents/AC-2027-0005/autorisation/depot', { version: DOC('0005').version, fichier: 'nouveau-3' }],
   ]);
   assert.ok(s.appels.some((a) => a.chemin === `/documents/AC-2026-0001/autorisation?version=${encodeURIComponent(DOC('0001').version)}`));
   // Homonyme et fichier d'avant la modification à la corbeille ; refus du Drive partagé ignoré.
   assert.deepEqual(s.corbeille, ['homonyme-0001', 'ancien-0001']);
   // Version remplacée entre-temps (409) : rien de créé, reprise au passage suivant.
-  assert.deepEqual(s.bilan(), { deposes: 2, retires: 0, erreur: null });
+  assert.deepEqual(s.bilan(), { deposes: 3, retires: 0, erreur: null });
 });
 
 test('script Apps Script : sans dossier choisi, le passage échoue et le dit au serveur', () => {

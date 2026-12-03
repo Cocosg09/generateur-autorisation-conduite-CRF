@@ -26,14 +26,15 @@ const nomPiece = (piece, l) => {
   if (piece === 'autorisation') return nomFichier(d);
   return nomFichier(d, 'Autorisation_prefectorale', FORMATS_PREFECTORALE.find((f) => f.type === l.prefectorale_type).extension);
 };
-// Un dossier par bénévole (« NOM Prénom ») : ses autorisations successives et son autorisation préfectorale.
+// Un dossier par année d'autorisation (« 2026 »), puis un par bénévole (« NOM Prénom ») : son autorisation
+// de l'année et son autorisation préfectorale.
 const dossierPersonne = (l) => {
   const { nom, prenom } = JSON.parse(l.benevole);
   return `${nom.trim().toUpperCase()} ${prenom.trim()}`.replace(/\s+/g, ' ');
 };
 // Pièces jamais déposées, ou remplacées depuis leur dépôt.
 const A_DEPOSER = Object.entries(PIECES).map(([piece, def]) => `
-  SELECT d.reference, '${piece}' AS piece, d.${def.version} AS version, d.benevole, d.prefectorale_type, p.fichier AS precedent
+  SELECT d.reference, '${piece}' AS piece, d.${def.version} AS version, d.annee, d.benevole, d.prefectorale_type, p.fichier AS precedent
   FROM demandes d LEFT JOIN depots_drive p ON p.reference = d.reference AND p.piece = '${piece}'
   WHERE d.statut = 'signee' AND ${def.presente} AND (p.version IS NULL OR p.version <> d.${def.version})`).join(' UNION ALL ');
 
@@ -107,12 +108,13 @@ export function creerDepotDrive({ db, config, maintenant = () => new Date() }) {
     },
 
     /**
-     * Après des suppressions à la main sur le Drive : toutes les pièces signées redeviennent à déposer.
-     * Celles des autorisations annulées restent suivies, pour partir à la corbeille.
+     * Après des suppressions ou des déplacements à la main sur le Drive, ou un changement de dossier : toutes
+     * les pièces signées redeviennent à déposer, et leurs copies déjà déposées partent à la corbeille une fois
+     * la nouvelle en place. Celles des autorisations annulées restent suivies, pour partir à la corbeille.
      */
     toutRedeposer(compte) {
       const { changes } = db.prepare(
-        "DELETE FROM depots_drive WHERE reference IN (SELECT reference FROM demandes WHERE statut = 'signee')",
+        "UPDATE depots_drive SET version = '' WHERE reference IN (SELECT reference FROM demandes WHERE statut = 'signee')",
       ).run();
       journaliser(db, compte.email, `drive.redepot ${changes}`);
     },
@@ -133,6 +135,7 @@ export function creerDepotDrive({ db, config, maintenant = () => new Date() }) {
         piece: l.piece,
         version: l.version,
         nom: nomPiece(l.piece, l),
+        annee: String(l.annee),
         sousDossier: dossierPersonne(l),
         fichierPrecedent: l.precedent,
       }));

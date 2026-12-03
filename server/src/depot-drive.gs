@@ -9,8 +9,9 @@
  *
  * Le script passe ensuite tous les quarts d'heure : chaque autorisation signée (en PDF), et chaque
  * nouvelle version après une modification, est déposée dans le dossier choisi dans les Paramètres de
- * l'espace gestion, avec l'autorisation préfectorale jointe par le bénévole pour le VPSP : chaque
- * bénévole a son sous-dossier « NOM Prénom », créé au besoin. Une nouvelle version remplace la
+ * l'espace gestion, avec l'autorisation préfectorale jointe par le bénévole pour le VPSP : rangée dans le
+ * sous-dossier de l'année de l'autorisation (« 2026 »), puis dans celui du bénévole (« NOM Prénom »),
+ * créés au besoin. Une nouvelle version remplace la
  * précédente, qui part à la corbeille du Drive, comme les pièces d'une autorisation annulée par le RTPA.
  * Si un passage échoue, Google prévient le propriétaire du script par e-mail.
  *
@@ -47,7 +48,8 @@ function deposer() {
       if (!lot.dossier) throw new Error("Aucun dossier Google Drive n'est choisi dans les Paramètres de l'espace gestion.");
       const dossier = DriveApp.getFolderById(lot.dossier);
       for (const doc of lot.documents) {
-        if (deposerDocument(sousDossier(dossier, doc.sousDossier), doc)) deposes += 1;
+        const annee = doc.annee ? sousDossier(dossier, doc.annee) : dossier;
+        if (deposerDocument(sousDossier(annee, doc.sousDossier), doc)) deposes += 1;
         if (Date.now() - debut >= DUREE_MAX_MS) break;
       }
     }
@@ -58,7 +60,7 @@ function deposer() {
   if (erreur) throw new Error(erreur);
 }
 
-/** Sous-dossier du bénévole, créé au premier document déposé. */
+/** Sous-dossier (année ou bénévole), créé au premier document déposé. */
 function sousDossier(dossier, nom) {
   const existants = dossier.getFoldersByName(nom);
   return existants.hasNext() ? existants.next() : dossier.createFolder(nom);

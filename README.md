@@ -85,8 +85,9 @@ Stock Secours retire alors l'habilitation. Contrat : [`CONTRAT_API_STOCK_SECOURS
 Les autorisations signées (PDF) et les autorisations préfectorales jointes pour le VPSP sont déposées
 automatiquement dans un dossier du Google Drive de la Croix-Rouge, **par le biais du RTPA** : un script
 Google Apps Script, installé une fois avec son compte Google Croix-Rouge, vient les chercher ici tous les
-quarts d'heure et les range dans le dossier choisi, avec un sous-dossier par bénévole (« NOM Prénom ») qui
-réunit son autorisation signée et son autorisation préfectorale. Aucun projet Google Cloud, aucune validation de la DSI
+quarts d'heure et les range dans le dossier choisi, avec un sous-dossier par année d'autorisation (« 2026 »,
+celle de la référence `AC-2026-…`), puis un par bénévole (« NOM Prénom ») qui réunit son autorisation signée de
+l'année et son autorisation préfectorale. Le dossier choisi est donc celui qui réunit toutes les années. Aucun projet Google Cloud, aucune validation de la DSI
 et aucun identifiant Google ne sont nécessaires sur ce serveur ; les fichiers appartiennent au compte du RTPA.
 
 1. Dans **Paramètres → Dépôt sur le Google Drive**, le RTPA colle le lien du dossier, puis clique sur
@@ -102,9 +103,10 @@ et aucun identifiant Google ne sont nécessaires sur ce serveur ; les fichiers a
    passage du script et ses erreurs. Google prévient aussi le RTPA par e-mail si un passage échoue.
 
 Générer un nouveau script révoque l'ancien ; **Arrêter le dépôt** ferme l'interface (les fichiers restent
-sur le Drive, au-delà de la durée de conservation de ce site). Après des suppressions à la main sur le Drive,
-**Tout redéposer** fait redéposer toutes les autorisations signées au passage suivant (les copies encore
-présentes dans les sous-dossiers sont remplacées). Interface du script :
+sur le Drive, au-delà de la durée de conservation de ce site). Après des suppressions ou des déplacements à la main sur le Drive,
+ou un changement de dossier, **Tout redéposer** fait redéposer toutes les autorisations signées au passage
+suivant, à leur place, et met à la corbeille les copies déposées auparavant. Un script généré avant le
+rangement par année range tout à plat dans le dossier choisi : il faut en générer un nouveau. Interface du script :
 `/api/integrations/drive/*` (clé en `Bearer`, 300 appels par minute), modèle du script :
 [`server/src/depot-drive.gs`](server/src/depot-drive.gs).
 

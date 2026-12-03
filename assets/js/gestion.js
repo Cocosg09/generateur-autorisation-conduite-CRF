@@ -269,8 +269,9 @@ $('#btn-drive-cle').addEventListener('click', async () => {
 });
 
 $('#btn-drive-redepot').addEventListener('click', () => modifierParametres(
-  'Tout redéposer sur le Google Drive ? À utiliser après avoir supprimé des documents à la main : le script redéposera '
-    + 'toutes les autorisations signées à son prochain passage, en remplaçant celles qui sont encore dans les sous-dossiers.',
+  'Tout redéposer sur le Google Drive ? À utiliser après avoir supprimé ou déplacé des documents à la main, ou changé de '
+    + 'dossier : le script redéposera toutes les autorisations signées à son prochain passage et mettra les copies '
+    + 'précédentes à la corbeille.',
   () => api('/api/gestion/parametres/drive-redepot', { methode: 'POST' }),
   'Tout sera redéposé au prochain passage du script (ou lancez « deposer » dans Google Apps Script).',
 ));
